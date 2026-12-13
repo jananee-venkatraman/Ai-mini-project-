@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Exam Hall Allocation &amp; Campus Navigation</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <style>
+    :root { --brand:#1d4ed8; --bg:#f4f7fb; }
+    body { background:var(--bg); color:#1e293b; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; margin:0; }
+    .card { background:#fff; border:1px solid #e2e8f0; border-radius:.75rem; box-shadow:0 2px 8px rgba(15,23,42,.04); }
+    .stat-card { border-left:4px solid var(--brand); }
+    .seat-pill { font-family:ui-monospace,monospace; font-weight:700; background:#dbeafe; color:#1e40af; padding:.2rem .55rem; border-radius:.35rem; display:inline-block; }
+    .campus-svg { width:100%; height:auto; background:#fff; border:1px solid #cbd5e1; border-radius:.65rem; display:block; }
+    @media print { .no-print { display:none !important; } body { background:#fff !important; } }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm no-print">
+  <div class="container">
+    <span class="navbar-brand fw-bold">Smart Exam Hall &amp; Campus Nav</span>
+    <div class="d-flex gap-2" id="navControls"></div>
+  </div>
+</nav>
+<main class="container py-4" id="appRoot"></main>
+
+<script>
+(() => {
+  const KEY = "SEHAS_LOCAL_V2";
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+
+  function seedDb() {
+    const d1 = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+    const d2 = new Date(Date.now() + 6 * 86400000).toISOString().slice(0, 10);
+    return {
+      depts: [
+        { id: 1, code: "CSE", name: "Computer Science [DEMO]" },
+        { id: 2, code: "ECE", name: "Electronics [DEMO]" },
+        { id: 3, code: "MECH", name: "Mechanical [DEMO]" }
+      ],
+      students: [
+        { id: 1, reg: "22CSE001", name: "Aarav Sharma [DEMO]", deptId: 1, year: 3 },
+        { id: 2, reg: "22CSE002", name: "Diya Nair [DEMO]", deptId: 1, year: 3 },
+        { id: 3, reg: "22CSE003", name: "Rohan Verma [DEMO]", deptId: 1, year: 3 },
+        { id: 4, reg: "22CSE004", name: "Sneha Iyer [DEMO]", deptId: 1, year: 3 },
+        { id: 5, reg: "22ECE001", name: "Meera Krishnan [DEMO]", deptId: 2, year: 3 },
+        { id: 6, reg: "22ECE002", name: "Vikram Rao [DEMO]", deptId: 2, year: 3 },
+        { id: 7, reg: "22ECE003", name: "Ananya Das [DEMO]", deptId: 2, year: 3 },
+        { id: 8, reg: "22MECH001", name: "Pranav Kulkarni [DEMO]", deptId: 3, year: 3 },
+        { id: 9, reg: "22MECH002", name: "Neha Gupta [DEMO]", deptId: 3, year: 3 }
+      ],
+      nodes: [
+        { id: 1, code: "GATE_MAIN", label: "Main Gate [DEMO]", type: "gate", x: 70, y: 220, acc: true, closed: false },
+        { id: 2, code: "PLAZA", label: "Central Courtyard [DEMO]", type: "corridor", x: 220, y: 220, acc: true, closed: false },
+        { id: 3, code: "BLK_A", label: "Block A Lobby [DEMO]", type: "block", x: 390, y: 130, acc: true, closed: false },
+        { id: 4, code: "STAIRS_A", label: "Block A Stairs [DEMO]", type: "stairs", x: 520, y: 70, acc: false, closed: false },
+        { id: 5, code: "LIFT_A", label: "Block A Elevator [DEMO]", type: "lift", x: 520, y: 170, acc: true, closed: false },
+        { id: 6, code: "H_A101", label: "Hall A-101 [DEMO]", type: "hall", x: 530, y: 245, acc: true, closed: false },
+        { id: 7, code: "H_A201", label: "Hall A-201 [DEMO]", type: "hall", x: 690, y: 120, acc: true, closed: false },
+        { id: 8, code: "H_B102", label: "Hall B-102 [DEMO]", type: "hall", x: 530, y: 345, acc: true, closed: false }
+      ],
+      edges: [
+        { id: 1, u: 1, v: 2, d: 45, bi: true, acc: true, closed: false, fwd: "Walk straight from Main Gate to Central Courtyard.", rev: "Walk back to Main Gate." },
+        { id: 2, u: 2, v: 3, d: 55, bi: true, acc: true, closed: false, fwd: "Turn left at Courtyard and enter Block A Lobby via ramp.", rev: "Exit Block A Lobby to Courtyard." },
+        { id: 3, u: 2, v: 8, d: 85, bi: true, acc: true, closed: false, fwd: "Turn right at Courtyard along Block B walkway to Hall B-102.", rev: "Walk back to Courtyard." },
+        { id: 4, u: 3, v: 6, d: 25, bi: true, acc: true, closed: false, fwd: "Follow Block A ground corridor to Hall A-101.", rev: "Return to Block A Lobby." },
+        { id: 5, u: 3, v: 4, d: 18, bi: false, acc: false, closed: false, fwd: "Climb Block A Stairs to Floor 1.", rev: "" },
+        { id: 6, u: 4, v: 7, d: 20, bi: false, acc: false, closed: false, fwd: "Exit stairs on Floor 1 to Hall A-201.", rev: "" },
+        { id: 7, u: 3, v: 5, d: 24, bi: true, acc: true, closed: false, fwd: "Take step-free Block A Elevator to Floor 1.", rev: "Take Elevator to Lobby." },
+        { id: 8, u: 5, v: 7, d: 28, bi: true, acc: true, closed: false, fwd: "Exit elevator on Floor 1 and turn left into Hall A-201.", rev: "Walk to Elevator." }
+      ],
+      halls: [
+        { id: 1, name: "Hall A-101 [DEMO]", block: "Block A", floor: 0, cap: 4, nodeId: 6, acc: true },
+        { id: 2, name: "Hall A-201 [DEMO]", block: "Block A", floor: 1, cap: 5, nodeId: 7, acc: true },
+        { id: 3, name: "Hall B-102 [DEMO]", block: "Block B", floor: 0, cap: 6, nodeId: 8, acc: true }
+      ],
+      exams: [
+        { id: 1, code: "CS301", title: "Data Structures [DEMO]", date: d1, start: "09:30", end: "12:30", year: 3, allDepts: false, deptIds: [1, 2], status: "published" },
+        { id: 2, code: "ME304", title: "Thermodynamics [DEMO]", date: d1, start: "10:00", end: "13:00", year: 3, allDepts: false, deptIds: [3], status: "scheduled" },
+        { id: 3, code: "GE302", title: "Engineering Ethics [DEMO]", date: d2, start: "14:00", end: "17:00", year: 3, allDepts: true, deptIds: [], status: "scheduled" }
+      ],
+      allocs: [
+        { id: 1, examId: 1, studentId: 1, hallId: 1, seat: "A01", locked: true },
+        { id: 2, examId: 1, studentId: 2, hallId: 1, seat: "A02", locked: false },
+        { id: 3, examId: 1, studentId: 3, hallId: 1, seat: "A03", locked: false },
+        { id: 4, examId: 1, studentId: 4, hallId: 1, seat: "A04", locked: false },
+        { id: 5, examId: 1, studentId: 5, hallId: 2, seat: "A01", locked: false },
+        { id: 6, examId: 1, studentId: 6, hallId: 2, seat: "A02", locked: false },
+        { id: 7, examId: 1, studentId: 7, hallId: 2, seat: "A03", locked: false }
+      ],
+      logs: [{ actor: "system", action: "SEED_DEMO", details: "Initialized [DEMO] sample dataset." }]
+    };
+  }
+
+  let DB = (() => {
+    try { return JSON.parse(localStorage.getItem(KEY)) || seedDb(); }
+    catch { return seedDb(); }
+  })();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch {} };
+  const nid = arr => arr.reduce((m, x) => Math.max(m, x.id), 0) + 1;
+  const dCode = id => DB.depts.find(d => d.id === id)?.code || "";
+
+  const st = {
+    view: "student", authed: false, tab: "overview", toast: null,
+    reg: "", startId: 1, examId: "", accOnly: false,
+    stuQ: "", editStuId: null, allocExamId: 1, preview: null,
+    mapStart: 1, mapEnd: 7, mapAcc: false, aiAnswer: ""
+  };
+  const toast = (msg, type = "info") => { st.toast = { msg, type }; render(); };
+
+  // ---------- DIJKSTRA ----------
+  function findRoute(startId, endId, accOnly) {
+    const nodes = Object.fromEntries(DB.nodes.map(n => [n.id, n]));
+    const adj = {};
+    DB.edges.forEach(e => {
+      if (e.closed || (accOnly && !e.acc)) return;
+      const a = nodes[e.u], b = nodes[e.v];
+      if (!a || !b || a.closed || b.closed || (accOnly && (!a.acc || !b.acc))) return;
+      (adj[a.id] = adj[a.id] || []).push({ to: b.id, d: +e.d, txt: e.fwd || `Walk to ${b.label}` });
+      if (e.bi) (adj[b.id] = adj[b.id] || []).push({ to: a.id, d: +e.d, txt: e.rev || `Walk to ${a.label}` });
+    });
+    const s = nodes[startId], t = nodes[endId];
+    if (!s || !t || s.closed || t.closed) return { found: false, error: "Location missing or closed.", nodeIds: [], steps: [] };
+    if (accOnly && (!s.acc || !t.acc)) return { found: false, error: "No accessible route configured for this endpoint.", nodeIds: [], steps: [] };
+    if (startId === endId) return { found: true, total: 0, nodeIds: [startId], steps: [{ n: 1, txt: `Already at ${t.label}`, d: 0 }] };
+
+    const dist = { [startId]: 0 }, prev = {}, vis = new Set(), pq = [[0, startId]];
+    while (pq.length) {
+      pq.sort((a, b) => a[0] - b[0]);
+      const [d, u] = pq.shift();
+      if (vis.has(u)) continue;
+      vis.add(u);
+      if (u === endId) break;
+      (adj[u] || []).forEach(ed => {
+        if (!vis.has(ed.to) && d + ed.d < (dist[ed.to] ?? Infinity)) {
+          dist[ed.to] = d + ed.d; prev[ed.to] = { u, ed }; pq.push([dist[ed.to], ed.to]);
+        }
+      });
+    }
+    if (dist[endId] == null) return { found: false, error: accOnly ? "No accessible route available." : "No open path connects these points.", nodeIds: [], steps: [] };
+    const nodeIds = [], steps = []; let cur = endId;
+    while (cur != null) {
+      nodeIds.push(cur);
+      if (prev[cur]) { steps.push({ txt: prev[cur].ed.txt, d: prev[cur].ed.d }); cur = prev[cur].u; } else cur = null;
+    }
+    nodeIds.reverse(); steps.reverse();
+    return { found: true, total: dist[endId], nodeIds, steps: steps.map((x, i) => ({ ...x, n: i + 1 })) };
+  }
+
+  function svgMap(routeIds = []) {
+    const nodes = Object.fromEntries(DB.nodes.map(n => [n.id, n]));
+    const pairs = new Set();
+    for (let i = 0; i < routeIds.length - 1; i++) { pairs.add(`${routeIds[i]}-${routeIds[i+1]}`); pairs.add(`${routeIds[i+1]}-${routeIds[i]}`); }
+    const rSet = new Set(routeIds);
+    const eSvg = DB.edges.map(e => {
+      const a = nodes[e.u], b = nodes[e.v]; if (!a || !b) return "";
+      const on = pairs.has(`${a.id}-${b.id}`) && !e.closed;
+      const col = e.closed ? "#ef4444" : (on ? "#16a34a" : (e.acc ? "#94a3b8" : "#f59e0b"));
+      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${on?5:2.5}" ${(e.closed||!e.acc)?'stroke-dasharray="6 4"':""}/>
+        <text x="${(a.x+b.x)/2}" y="${(a.y+b.y)/2-5}" text-anchor="middle" font-size="10" fill="${on?'#15803d':'#64748b'}">${e.d}m</text>`;
+    }).join("");
+    const nSvg = DB.nodes.map(n => {
+      const inR = rSet.has(n.id), end = routeIds.length && (n.id === routeIds[0] || n.id === routeIds[routeIds.length - 1]);
+      const col = n.closed ? "#ef4444" : (end ? "#16a34a" : (inR ? "#22c55e" : (n.type === "hall" ? "#1d4ed8" : "#475569")));
+      return `<circle cx="${n.x}" cy="${n.y}" r="${end?11:(inR?9:7)}" fill="${col}" stroke="#fff" stroke-width="2"/>
+        <text x="${n.x}" y="${n.y+20}" text-anchor="middle" font-size="11" font-weight="${inR?700:500}" fill="#0f172a">${esc(n.label.replace(" [DEMO]",""))}</text>`;
+    }).join("");
+    return `<svg viewBox="0 0 780 420" class="campus-svg">${eSvg}${nSvg}</svg>`;
+  }
+
+  // ---------- ALLOCATION ENGINE ----------
+  const overlap = (a, b) => a.id !== b.id && a.date === b.date && a.start < b.end && b.start < a.end;
+  const eligible = ex => DB.students.filter(s => (ex.allDepts || ex.deptIds.includes(s.deptId)) && (!ex.year || ex.year === s.year)).sort((a, b) => a.reg.localeCompare(b.reg));
+
+  function computePreview(ex, hallOrder, strategy, seatFmt) {
+    const elig = eligible(ex);
+    const locked = DB.allocs.filter(a => a.examId === ex.id && a.locked);
+    const halls = [...DB.halls].sort((a, b) => hallOrder === "cap_desc" ? b.cap - a.cap : (hallOrder === "cap_asc" ? a.cap - b.cap : a.name.localeCompare(b.name)));
+    const used = {}, lockIds = new Set(), assignments = [], conflicts = [], unallocated = [];
+
+    locked.forEach(la => { lockIds.add(la.studentId); (used[la.hallId] = used[la.hallId] || new Set()).add(la.seat); assignments.push({ ...la }); });
+    const queues = halls.map(h => {
+      const taken = used[h.id] || new Set(), rem = Math.max(0, h.cap - taken.size), seats = [];
+      for (let i = 0; i < h.cap && seats.length < rem; i++) {
+        const lbl = seatFmt === "NUM" ? `S${String(i+1).padStart(3,"0")}` : `${String.fromCharCode(65+Math.floor(i/6))}${String((i%6)+1).padStart(2,"0")}`;
+        if (!taken.has(lbl)) seats.push(lbl);
+      }
+      return { hall: h, seats };
+    }).filter(q => q.seats.length);
+
+    let cands = elig.filter(s => !lockIds.has(s.id));
+    if (strategy === "mix") {
+      const b = {}; cands.forEach(s => (b[dCode(s.deptId)] = b[dCode(s.deptId)] || []).push(s));
+      const ks = Object.keys(b).sort(), m = [];
+      while (ks.some(k => b[k].length)) ks.forEach(k => { if (b[k].length) m.push(b[k].shift()); });
+      cands = m;
+    }
+
+    let qi = 0;
+    cands.forEach(s => {
+      const ov = DB.allocs.find(a => a.studentId === s.id && a.examId !== ex.id && overlap(ex, DB.exams.find(e => e.id === a.examId)));
+      if (ov) {
+        const ce = DB.exams.find(e => e.id === ov.examId);
+        conflicts.push(`${s.reg} overlaps ${ce.code} (${ce.date} ${ce.start}-${ce.end})`);
+        unallocated.push(`${s.reg}: time conflict with ${ce.code}`);
+        return;
+      }
+      while (qi < queues.length && !queues[qi].seats.length) qi++;
+      if (qi >= queues.length) { unallocated.push(`${s.reg}: insufficient capacity`); return; }
+      const seat = queues[qi].seats.shift();
+      (used[queues[qi].hall.id] = used[queues[qi].hall.id] || new Set()).add(seat);
+      assignments.push({ examId: ex.id, studentId: s.id, hallId: queues[qi].hall.id, seat, locked: false });
+    });
+    return { examId: ex.id, eligibleCount: elig.length, lockedCount: locked.length, assignments, conflicts, unallocated };
+  }
+
+  function dlCsv(name, text) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+    a.download = name; a.click();
+  }
+
+  // ---------- STUDENT VIEW ----------
+  function viewStudent() {
+    const reg = st.reg.trim().toUpperCase();
+    const gates = DB.nodes.filter(n => !n.closed);
+    const stu = reg ? DB.students.find(s => s.reg.toUpperCase() === reg) : null;
+    const apps = stu ? DB.exams.filter(ex => (ex.allDepts || ex.deptIds.includes(stu.deptId)) && (!ex.year || ex.year === stu.year)) : [];
+    const ex = apps.find(e => e.id === +st.examId) || apps[0] || null;
+    const al = (stu && ex) ? DB.allocs.find(a => a.examId === ex.id && a.studentId === stu.id) : null;
+    const hall = al ? DB.halls.find(h => h.id === al.hallId) : null;
+    const route = (hall?.nodeId && st.startId) ? findRoute(+st.startId, hall.nodeId, st.accOnly) : null;
+
+    return `<div class="row justify-content-center"><div class="col-lg-10">
+      <div class="card p-4 mb-4 no-print">
+        <h1 class="h4 mb-1">Find Your Exam Hall, Seat &amp; Route</h1>
+        <p class="text-muted small mb-3">Enter your register number or click a demo ID below.</p>
+        <form id="lookupForm" class="row g-2 align-items-end">
+          <div class="col-md-4"><label class="form-label small fw-semibold">Register Number</label>
+            <input id="regIn" class="form-control" value="${esc(st.reg)}" placeholder="e.g. 22CSE001" required></div>
+          <div class="col-md-4"><label class="form-label small fw-semibold">Starting Gate / Node</label>
+            <select id="gateSel" class="form-select">${gates.map(g => `<option value="${g.id}" ${g.id===+st.startId?"selected":""}>${esc(g.label)}</option>`).join("")}</select></div>
+          <div class="col-md-2"><div class="form-check mb-2">
+            <input id="accCb" class="form-check-input" type="checkbox" ${st.accOnly?"checked":""}>
+            <label class="form-check-label small" for="accCb">Accessible</label></div></div>
+          <div class="col-md-2 d-grid"><button class="btn btn-primary" type="submit">Look Up</button></div>
+          ${apps.length > 1 ? `<div class="col-md-6 mt-2"><label class="form-label small fw-semibold">Select Exam</label>
+            <select id="examPick" class="form-select">${apps.map(e => `<option value="${e.id}" ${ex&&e.id===ex.id?"selected":""}>${esc(e.code)} — ${esc(e.title)} (${e.date})</option>`).join("")}</select></div>` : ""}
+        </form>
+        <div class="mt-3 d-flex gap-2 flex-wrap align-items-center small text-muted">
+          <span>Quick demo:</span>
+          ${["22CSE001", "22ECE001", "22MECH001"].map(r => `<button type="button" class="btn btn-sm btn-outline-secondary py-0 demo-reg" data-reg="${r}">${r}</button>`).join("")}
+        </div>
+      </div>
+
+      ${reg && !stu ? `<div class="alert alert-warning">No student record found for <strong>${esc(reg)}</strong>.</div>` : ""}
+      ${stu ? `<div class="card p-4">
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+          <div><h2 class="h5 mb-1">Exam Hall Allocation Slip</h2>
+            <div class="text-muted small">${esc(stu.name)} &bull; <strong>${esc(stu.reg)}</strong> &bull; ${esc(dCode(stu.deptId))} (Year ${stu.year})</div></div>
+          <button type="button" class="btn btn-sm btn-outline-secondary no-print" onclick="window.print()">Print Slip</button>
+        </div>
+        ${!ex ? `<div class="alert alert-info mb-0">No eligible exams scheduled.</div>` :
+          !al ? `<div class="alert alert-info mb-0"><strong>${esc(ex.code)} — ${esc(ex.title)}</strong>: Seat not yet allocated/published.</div>` : `
+          <div class="row g-3 mb-3">
+            <div class="col-md-4"><div class="p-3 bg-light rounded"><div class="small text-muted">Examination</div>
+              <div class="fw-semibold">${esc(ex.code)} — ${esc(ex.title)}</div><div class="small">${ex.date} &bull; ${ex.start}–${ex.end}</div></div></div>
+            <div class="col-md-4"><div class="p-3 bg-light rounded"><div class="small text-muted">Building &amp; Hall</div>
+              <div class="fw-semibold">${esc(hall.name)}</div><div class="small">${esc(hall.block)}, Floor ${hall.floor}</div></div></div>
+            <div class="col-md-4"><div class="p-3 bg-light rounded"><div class="small text-muted">Seat Number</div>
+              <div class="mt-1"><span class="seat-pill fs-5">${esc(al.seat)}</span></div></div></div>
+          </div>
+          <div class="border-top pt-3">
+            <h3 class="h6 mb-2">Campus Route to Hall (Dijkstra Shortest Path)</h3>
+            ${!route ? `<div class="alert alert-secondary small">Hall not linked to campus map.</div>` :
+              !route.found ? `<div class="alert alert-warning small">${esc(route.error)}</div>` : `
+              <p class="small mb-2">Total walking distance: <strong>${route.total} m</strong> ${st.accOnly?'<span class="badge bg-success">Accessible Route</span>':""}</p>
+              <div class="row g-3">
+                <div class="col-md-5"><ol class="list-group list-group-numbered small">${route.steps.map(s => `<li class="list-group-item">${esc(s.txt)} <span class="text-muted">(${s.d} m)</span></li>`).join("")}</ol></div>
+                <div class="col-md-7">${svgMap(route.nodeIds)}</div>
+              </div>`}
+          </div>`}
+      </div>` : ""}
+    </div></div>`;
+  }
+
+  // ---------- ADMIN VIEWS ----------
+  function viewAdmin() {
+    if (!st.authed) {
+      return `<div class="row justify-content-center"><div class="col-md-5"><form id="loginForm" class="card p-4">
+        <h1 class="h4 mb-3">Administrator Sign In</h1>
+        <input id="admU" class="form-control mb-2" placeholder="Username (admin)" value="admin" required>
+        <input id="admP" type="password" class="form-control mb-3" placeholder="Password (ChangeMe123!)" value="ChangeMe123!" required>
+        <button class="btn btn-primary w-100" type="submit">Sign In</button>
+        <div class="small text-muted mt-2">Demo credentials prefilled: <code>admin</code> / <code>ChangeMe123!</code></div>
+      </form></div></div>`;
+    }
+
+    const tabs = [["overview","Overview"],["students","Students"],["exams","Exams & Halls"],["alloc","Allocation"],["map","Campus Map"],["reports","Reports"],["ai","Assistant"]];
+    let body = "";
+
+    if (st.tab === "overview") {
+      const totCap = DB.halls.reduce((s, h) => s + h.cap, 0);
+      const nextEx = DB.exams[0];
+      const nextOcc = nextEx ? DB.allocs.filter(a => a.examId === nextEx.id).length : 0;
+      const nextElig = nextEx ? eligible(nextEx).length : 0;
+      const cards = [["Students", DB.students.length],["Halls", DB.halls.length],["Exams", DB.exams.length],
+        ["Allocated Students", new Set(DB.allocs.map(a => a.studentId)).size],["Free Seats (Next)", Math.max(0, totCap - nextOcc)],["Unallocated (Next)", Math.max(0, nextElig - nextOcc)]];
+      body = `<div class="d-flex justify-content-between align-items-center mb-3">
+        <h1 class="h4 m-0">Administrator Overview</h1>
+        <div class="d-flex gap-2 align-items-center"><span class="badge text-bg-warning">Includes [DEMO] data</span>
+          <button id="resetDemoBtn" class="btn btn-sm btn-outline-danger">Reset Demo Data</button></div>
+      </div>
+      <div class="row g-3 mb-4">${cards.map(([l, v]) => `<div class="col-6 col-md-4 col-lg-2"><div class="card stat-card p-3"><div class="small text-muted">${l}</div><div class="h3 m-0">${v}</div></div></div>`).join("")}</div>
+      <div class="card p-3"><h2 class="h6">Activity Log</h2><ul class="list-group list-group-flush small">${DB.logs.slice(-8).reverse().map(l => `<li class="list-group-item px-0"><strong>${esc(l.action)}</strong> (${esc(l.actor)}) — ${esc(l.details)}</li>`).join("")}</ul></div>`;
+    }
+    else if (st.tab === "students") {
+      const es = st.editStuId ? DB.students.find(s => s.id === st.editStuId) : null;
+      const rows = DB.students.filter(s => !st.stuQ || s.reg.toLowerCase().includes(st.stuQ.toLowerCase()) || s.name.toLowerCase().includes(st.stuQ.toLowerCase()));
+      body = `<div class="d-flex justify-content-between align-items-center mb-3"><h1 class="h4 m-0">Students</h1>
+        <button id="expStuBtn" class="btn btn-sm btn-outline-primary">Export CSV</button></div>
+      <div class="row g-3 mb-3">
+        <div class="col-lg-7"><form id="stuForm" class="card p-3 row g-2">
+          <div class="col-3"><input id="sReg" class="form-control form-control-sm" placeholder="Reg No" value="${esc(es?.reg||"")}" required></div>
+          <div class="col-4"><input id="sName" class="form-control form-control-sm" placeholder="Name" value="${esc(es?.name||"")}" required></div>
+          <div class="col-3"><select id="sDept" class="form-select form-select-sm">${DB.depts.map(d => `<option value="${d.id}" ${es&&es.deptId===d.id?"selected":""}>${d.code}</option>`).join("")}</select></div>
+          <div class="col-2"><input id="sYr" type="number" min="1" max="6" class="form-control form-control-sm" value="${es?.year||3}" required></div>
+          <div class="col-12 d-flex gap-2"><button class="btn btn-sm btn-primary" type="submit">${es?"Update":"Add"} Student</button>
+            ${es?'<button id="cancelStuEdit" type="button" class="btn btn-sm btn-outline-secondary">Cancel</button>':""}</div>
+        </form></div>
+        <div class="col-lg-5"><form id="csvForm" class="card p-3"><div class="d-flex gap-2">
+          <input id="csvFile" type="file" accept=".csv" class="form-control form-control-sm" required><button class="btn btn-sm btn-success" type="submit">Import CSV</button></div>
+          <div class="small text-muted mt-1">Columns: <code>register_number,name,department_code,year</code></div></form></div>
+      </div>
+      <div class="card p-3"><input id="stuSearch" class="form-control form-control-sm mb-2" placeholder="Search register no or name..." value="${esc(st.stuQ)}">
+        <table class="table table-sm mb-0"><thead><tr><th>Reg No</th><th>Name</th><th>Dept</th><th>Year</th><th class="text-end">Actions</th></tr></thead>
+        <tbody>${rows.map(s => `<tr><td><strong>${esc(s.reg)}</strong></td><td>${esc(s.name)}</td><td>${esc(dCode(s.deptId))}</td><td>${s.year}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-primary py-0 edit-stu" data-id="${s.id}">Edit</button>
+          <button class="btn btn-sm btn-outline-danger py-0 del-stu" data-id="${s.id}">Del</button></td></tr>`).join("")}</tbody></table></div>`;
+    }
+    else if (st.tab === "exams") {
+      body = `<div class="row g-4"><div class="col-12"><h2 class="h5">Examinations</h2>
+        <form id="exForm" class="card p-3 row g-2 mb-2">
+          <div class="col-md-2"><input id="eCode" class="form-control form-control-sm" placeholder="Code" required></div>
+          <div class="col-md-4"><input id="eTitle" class="form-control form-control-sm" placeholder="Title" required></div>
+          <div class="col-md-2"><input id="eDate" type="date" class="form-control form-control-sm" required></div>
+          <div class="col-md-2"><input id="eStart" type="time" value="09:30" class="form-control form-control-sm" required></div>
+          <div class="col-md-2"><input id="eEnd" type="time" value="12:30" class="form-control form-control-sm" required></div>
+          <div class="col-md-8 small d-flex gap-3 align-items-center"><label><input id="eAll" type="checkbox"> All Depts</label>
+            ${DB.depts.map(d => `<label><input class="e-dept" type="checkbox" value="${d.id}"> ${d.code}</label>`).join("")}</div>
+          <div class="col-md-4 d-grid"><button class="btn btn-sm btn-primary" type="submit">Add Exam</button></div>
+        </form>
+        <div class="card p-2"><table class="table table-sm mb-0"><thead><tr><th>Code</th><th>Title</th><th>Date/Time</th><th>Status</th><th></th></tr></thead>
+          <tbody>${DB.exams.map(e => `<tr><td><strong>${esc(e.code)}</strong></td><td>${esc(e.title)}</td><td>${e.date} ${e.start}-${e.end}</td><td>${e.status}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 del-ex" data-id="${e.id}">Del</button></td></tr>`).join("")}</tbody></table></div>
+      </div>
+      <div class="col-12"><h2 class="h5">Examination Halls</h2>
+        <form id="hallForm" class="card p-3 row g-2 mb-2">
+          <div class="col-md-3"><input id="hName" class="form-control form-control-sm" placeholder="Hall Name" required></div>
+          <div class="col-md-2"><input id="hBlk" class="form-control form-control-sm" placeholder="Block" required></div>
+          <div class="col-md-2"><input id="hCap" type="number" min="1" value="20" class="form-control form-control-sm" required></div>
+          <div class="col-md-3"><select id="hNode" class="form-select form-select-sm"><option value="">-- Map Node --</option>${DB.nodes.map(n => `<option value="${n.id}">${esc(n.label)}</option>`).join("")}</select></div>
+          <div class="col-md-2 d-grid"><button class="btn btn-sm btn-primary" type="submit">Add Hall</button></div>
+        </form>
+        <div class="card p-2"><table class="table table-sm mb-0"><thead><tr><th>Hall</th><th>Block</th><th>Capacity</th><th></th></tr></thead>
+          <tbody>${DB.halls.map(h => `<tr><td><strong>${esc(h.name)}</strong></td><td>${esc(h.block)}</td><td>${h.cap}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 del-hall" data-id="${h.id}">Del</button></td></tr>`).join("")}</tbody></table></div>
+      </div></div>`;
+    }
+    else if (st.tab === "alloc") {
+      const ex = DB.exams.find(e => e.id === +st.allocExamId) || DB.exams[0];
+      const pub = ex ? DB.allocs.filter(a => a.examId === ex.id) : [];
+      const elig = ex ? eligible(ex) : [];
+      body = `<h1 class="h4 mb-3">Seat Allocation Engine</h1>
+      <div class="card p-3 mb-3"><div class="row g-2 mb-2">
+        <div class="col-md-4"><select id="alExam" class="form-select form-select-sm">${DB.exams.map(e => `<option value="${e.id}" ${ex&&e.id===ex.id?"selected":""}>${esc(e.code)} — ${esc(e.title)}</option>`).join("")}</select></div>
+        <div class="col-md-3"><select id="alOrder" class="form-select form-select-sm"><option value="name">Halls: Name A-Z</option><option value="cap_desc">Largest First</option><option value="cap_asc">Smallest First</option></select></div>
+        <div class="col-md-3"><select id="alStrat" class="form-select form-select-sm"><option value="mix">Mix Departments</option><option value="reg">Register Order</option></select></div>
+        <div class="col-md-2"><select id="alFmt" class="form-select form-select-sm"><option value="ROW">A01, A02</option><option value="NUM">S001</option></select></div>
+      </div>
+      <div class="d-flex gap-3 align-items-center">
+        <button id="prevBtn" class="btn btn-primary btn-sm">Run Preview</button>
+        ${st.preview && ex && st.preview.examId === ex.id ? `<label class="small text-danger fw-semibold"><input id="pubConfirm" type="checkbox"> Confirm publish (preserves locked seats)</label>
+          <button id="pubBtn" class="btn btn-success btn-sm">Publish Allocation</button>` : ""}
+      </div></div>
+      ${st.preview && ex && st.preview.examId === ex.id ? `<div class="card p-3 mb-3 border-primary">
+        <div class="d-flex gap-3 small mb-2"><span>Eligible: <strong>${st.preview.eligibleCount}</strong></span><span class="text-success">Assigned: <strong>${st.preview.assignments.length}</strong> (Locked: ${st.preview.lockedCount})</span>
+          <span class="text-warning">Unallocated: <strong>${st.preview.unallocated.length}</strong></span><span class="text-danger">Conflicts: <strong>${st.preview.conflicts.length}</strong></span></div>
+        ${st.preview.conflicts.length ? `<div class="alert alert-danger small py-2">${st.preview.conflicts.map(esc).join("<br>")}</div>` : ""}
+        ${st.preview.unallocated.length ? `<div class="alert alert-warning small py-2">${st.preview.unallocated.map(esc).join("<br>")}</div>` : ""}
+      </div>` : ""}
+      ${ex ? `<div class="row g-3">
+        <div class="col-lg-5"><form id="ovrForm" class="card p-3 row g-2"><h2 class="h6">Manual Override / Lock</h2>
+          <div class="col-12"><select id="oStu" class="form-select form-select-sm">${elig.map(s => `<option value="${s.id}">${esc(s.reg)} — ${esc(s.name)}</option>`).join("")}</select></div>
+          <div class="col-7"><select id="oHall" class="form-select form-select-sm">${DB.halls.map(h => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</select></div>
+          <div class="col-5"><input id="oSeat" class="form-control form-control-sm" placeholder="Seat e.g. A01" required></div>
+          <div class="col-12"><label class="small"><input id="oLock" type="checkbox" checked> Lock seat</label></div>
+          <div class="col-12"><button class="btn btn-sm btn-outline-primary w-100" type="submit">Save Seat</button></div>
+        </form></div>
+        <div class="col-lg-7"><div class="card p-3"><h2 class="h6">Published Seats (${pub.length})</h2>
+          <table class="table table-sm mb-0"><thead><tr><th>Reg</th><th>Hall</th><th>Seat</th><th>Lock</th></tr></thead>
+          <tbody>${pub.map(a => { const s = DB.students.find(x => x.id === a.studentId), h = DB.halls.find(x => x.id === a.hallId);
+            return `<tr><td><strong>${esc(s?.reg)}</strong></td><td>${esc(h?.name)}</td><td><span class="seat-pill">${esc(a.seat)}</span></td>
+              <td><button class="btn btn-sm py-0 tog-lock ${a.locked?"btn-warning":"btn-outline-secondary"}" data-id="${a.id}">${a.locked?"Locked":"Unlocked"}</button></td></tr>`; }).join("")}</tbody></table>
+        </div></div>
+      </div>` : ""}`;
+    }
+    else if (st.tab === "map") {
+      const r = findRoute(+st.mapStart, +st.mapEnd, st.mapAcc);
+      body = `<h1 class="h4 mb-3">Campus Graph Map &amp; Route Preview</h1>
+      <div class="row g-3"><div class="col-lg-7"><div class="card p-3">
+        <div class="row g-2 mb-2 align-items-center">
+          <div class="col-4"><select id="mStart" class="form-select form-select-sm">${DB.nodes.map(n => `<option value="${n.id}" ${n.id===+st.mapStart?"selected":""}>${esc(n.label)}</option>`).join("")}</select></div>
+          <div class="col-4"><select id="mEnd" class="form-select form-select-sm">${DB.nodes.map(n => `<option value="${n.id}" ${n.id===+st.mapEnd?"selected":""}>${esc(n.label)}</option>`).join("")}</select></div>
+          <div class="col-2 small"><label><input id="mAcc" type="checkbox" ${st.mapAcc?"checked":""}> Acc.</label></div>
+          <div class="col-2 d-grid"><button id="mPrevBtn" class="btn btn-sm btn-success">Route</button></div>
+        </div>
+        ${svgMap(r.found ? r.nodeIds : [])}
+        <div class="small mt-2">${r.found ? `<strong>${r.total} m:</strong> ${r.steps.map(s => esc(s.txt)).join(" → ")}` : `<span class="text-danger">${esc(r.error)}</span>`}</div>
+      </div></div>
+      <div class="col-lg-5"><form id="nodeForm" class="card p-3 row g-2 mb-3"><h2 class="h6">Add Campus Node</h2>
+        <div class="col-4"><input id="nCode" class="form-control form-control-sm" placeholder="Code" required></div>
+        <div class="col-8"><input id="nLbl" class="form-control form-control-sm" placeholder="Label" required></div>
+        <div class="col-4"><input id="nX" type="number" value="280" class="form-control form-control-sm"></div>
+        <div class="col-4"><input id="nY" type="number" value="280" class="form-control form-control-sm"></div>
+        <div class="col-4 d-grid"><button class="btn btn-sm btn-primary" type="submit">Add Node</button></div>
+      </form>
+      <div class="card p-3"><h2 class="h6">Paths (Click to Close/Open)</h2><div class="small">${DB.edges.map(e => {
+        const a = DB.nodes.find(n => n.id === e.u), b = DB.nodes.find(n => n.id === e.v);
+        return `<div class="d-flex justify-content-between py-1 border-bottom"><span>${esc(a?.code)} ↔ ${esc(b?.code)} (${e.d}m)</span>
+          <button class="btn btn-sm py-0 tog-edge ${e.closed?"btn-danger":"btn-outline-success"}" data-id="${e.id}">${e.closed?"Closed":"Open"}</button></div>`;
+      }).join("")}</div></div></div></div>`;
+    }
+    else if (st.tab === "reports") {
+      body = `<div class="d-flex justify-content-between align-items-center mb-3"><h1 class="h4 m-0">Reports</h1>
+        <button id="dlRepBtn" class="btn btn-sm btn-outline-primary">Download Allocations CSV</button></div>
+      <div class="card p-3"><table class="table table-sm mb-0"><thead><tr><th>Exam</th><th>Reg No</th><th>Student</th><th>Hall</th><th>Seat</th></tr></thead>
+        <tbody>${DB.allocs.map(a => { const e = DB.exams.find(x => x.id === a.examId), s = DB.students.find(x => x.id === a.studentId), h = DB.halls.find(x => x.id === a.hallId);
+          return `<tr><td>${esc(e?.code)}</td><td><strong>${esc(s?.reg)}</strong></td><td>${esc(s?.name)}</td><td>${esc(h?.name)}</td><td><span class="seat-pill">${esc(a.seat)}</span></td></tr>`; }).join("")}</tbody></table></div>`;
+    }
+    else if (st.tab === "ai") {
+      body = `<div class="d-flex justify-content-between align-items-center mb-3"><h1 class="h4 m-0">Operations Assistant</h1>
+        <span class="badge text-bg-warning">AI Unavailable (Offline Mode) — Verified DB Fallback Active</span></div>
+      <form id="aiForm" class="card p-3 mb-3 row g-2">
+        <div class="col-10"><input id="aiQ" class="form-control" placeholder="Ask about hall capacity, exam status, or counts..." required></div>
+        <div class="col-2 d-grid"><button class="btn btn-primary" type="submit">Ask</button></div>
+      </form>
+      ${st.aiAnswer ? `<div class="card p-3"><pre class="mb-0" style="white-space:pre-wrap;font-family:inherit;">${esc(st.aiAnswer)}</pre></div>` : ""}`;
+    }
+
+    return `<div class="nav nav-pills mb-4 gap-1">${tabs.map(([k, l]) => `<button class="nav-link btn-sm adm-tab ${st.tab===k?"active":""}" data-tab="${k}">${l}</button>`).join("")}</div>${body}`;
+  }
+
+  // ---------- RENDER & BIND EVENTS ----------
+  function render() {
+    document.getElementById("navControls").innerHTML = `
+      <button id="goStu" class="btn btn-sm ${st.view==="student"?"btn-light text-primary fw-semibold":"btn-outline-light"}">Student Lookup</button>
+      <button id="goAdm" class="btn btn-sm ${st.view==="admin"?"btn-light text-primary fw-semibold":"btn-outline-light"}">Admin Portal</button>
+      ${st.authed ? '<button id="doLogout" class="btn btn-sm btn-warning">Logout</button>' : ""}`;
+
+    const toastHtml = st.toast ? `<div class="alert alert-${st.toast.type} alert-dismissible no-print">${esc(st.toast.msg)}<button id="clrToast" type="button" class="btn-close"></button></div>` : "";
+    document.getElementById("appRoot").innerHTML = toastHtml + (st.view === "student" ? viewStudent() : viewAdmin());
+
+    document.getElementById("goStu").onclick = () => { st.view = "student"; render(); };
+    document.getElementById("goAdm").onclick = () => { st.view = "admin"; render(); };
+    if (document.getElementById("doLogout")) document.getElementById("doLogout").onclick = () => { st.authed = false; st.view = "student"; render(); };
+    if (document.getElementById("clrToast")) document.getElementById("clrToast").onclick = () => { st.toast = null; render(); };
+
+    // Student bindings
+    if (document.getElementById("lookupForm")) {
+      document.getElementById("lookupForm").onsubmit = e => {
+        e.preventDefault();
+        st.reg = document.getElementById("regIn").value;
+        st.startId = document.getElementById("gateSel").value;
+        st.accOnly = document.getElementById("accCb").checked;
+        st.examId = ""; render();
+      };
+      document.getElementById("gateSel").onchange = e => { st.startId = e.target.value; if (st.reg) render(); };
+      document.getElementById("accCb").onchange = e => { st.accOnly = e.target.checked; if (st.reg) render(); };
+      if (document.getElementById("examPick")) document.getElementById("examPick").onchange = e => { st.examId = e.target.value; render(); };
+      document.querySelectorAll(".demo-reg").forEach(b => b.onclick = () => { st.reg = b.dataset.reg; st.examId = ""; render(); });
+    }
+
+    // Admin login & tabs
+    if (document.getElementById("loginForm")) {
+      document.getElementById("loginForm").onsubmit = e => {
+        e.preventDefault();
+        if (document.getElementById("admU").value.trim() === "admin" && document.getElementById("admP").value === "ChangeMe123!") {
+          st.authed = true; toast("Signed in.", "success");
+        } else toast("Invalid credentials (use admin / ChangeMe123!).", "danger");
+      };
+    }
+    document.querySelectorAll(".adm-tab").forEach(b => b.onclick = () => { st.tab = b.dataset.tab; st.toast = null; render(); });
+
+    if (document.getElementById("resetDemoBtn")) document.getElementById("resetDemoBtn").onclick = () => { DB = seedDb(); save(); toast("Demo dataset restored.", "info"); };
+
+    if (document.getElementById("stuForm")) {
+      document.getElementById("stuForm").onsubmit = e => {
+        e.preventDefault();
+        const reg = document.getElementById("sReg").value.trim().toUpperCase();
+        const name = document.getElementById("sName").value.trim();
+        const deptId = +document.getElementById("sDept").value;
+        const year = +document.getElementById("sYr").value;
+        if (DB.students.some(s => s.reg === reg && s.id !== st.editStuId)) return toast(`Duplicate register number ${reg}.`, "danger");
+        if (st.editStuId) {
+          Object.assign(DB.students.find(s => s.id === st.editStuId), { reg, name, deptId, year });
+          st.editStuId = null;
+        } else DB.students.push({ id: nid(DB.students), reg, name, deptId, year });
+        save(); toast(`Saved ${reg}.`, "success");
+      };
+      if (document.getElementById("cancelStuEdit")) document.getElementById("cancelStuEdit").onclick = () => { st.editStuId = null; render(); };
+      document.getElementById("stuSearch").oninput = e => { st.stuQ = e.target.value; render(); };
+      document.querySelectorAll(".edit-stu").forEach(b => b.onclick = () => { st.editStuId = +b.dataset.id; render(); });
+      document.querySelectorAll(".del-stu").forEach(b => b.onclick = () => {
+        const id = +b.dataset.id, cnt = DB.allocs.filter(a => a.studentId === id).length;
+        if (cnt && !confirm(`Student has ${cnt} allocation(s). Delete anyway?`)) return;
+        DB.students = DB.students.filter(s => s.id !== id);
+        DB.allocs = DB.allocs.filter(a => a.studentId !== id);
+        save(); toast("Student deleted.", "success");
+      });
+      document.getElementById("expStuBtn").onclick = () => dlCsv("students.csv", "register_number,name,department_code,year\n" + DB.students.map(s => `${s.reg},"${s.name}",${dCode(s.deptId)},${s.year}`).join("\n"));
+      document.getElementById("csvForm").onsubmit = async e => {
+        e.preventDefault();
+        const f = document.getElementById("csvFile").files[0]; if (!f) return;
+        const lines = (await f.text()).trim().split(/\r?\n/);
+        const hdr = lines.shift().split(",").map(x => x.trim());
+        if (!["register_number","name","department_code","year"].every(c => hdr.includes(c))) return toast("Missing required CSV columns.", "danger");
+        let added = 0;
+        lines.forEach(ln => {
+          const cols = ln.split(",").map(x => x.trim());
+          const row = Object.fromEntries(hdr.map((h, i) => [h, cols[i] || ""]));
+          const d = DB.depts.find(x => x.code === row.department_code.toUpperCase());
+          const reg = row.register_number.toUpperCase();
+          if (reg && row.name && d && +row.year >= 1 && !DB.students.some(s => s.reg === reg)) {
+            DB.students.push({ id: nid(DB.students), reg, name: row.name, deptId: d.id, year: +row.year }); added++;
+          }
+        });
+        save(); toast(`Imported ${added} student(s).`, "success");
+      };
+    }
+
+    if (document.getElementById("exForm")) {
+      document.getElementById("exForm").onsubmit = e => {
+        e.preventDefault();
+        const start = document.getElementById("eStart").value, end = document.getElementById("eEnd").value;
+        if (end <= start) return toast("End time must be after start time.", "danger");
+        const allDepts = document.getElementById("eAll").checked;
+        const deptIds = [...document.querySelectorAll(".e-dept:checked")].map(c => +c.value);
+        if (!allDepts && !deptIds.length) return toast("Select at least one department.", "danger");
+        DB.exams.push({ id: nid(DB.exams), code: document.getElementById("eCode").value.trim().toUpperCase(), title: document.getElementById("eTitle").value.trim(), date: document.getElementById("eDate").value, start, end, year: null, allDepts, deptIds, status: "scheduled" });
+        save(); toast("Exam added.", "success");
+      };
+      document.querySelectorAll(".del-ex").forEach(b => b.onclick = () => {
+        const id = +b.dataset.id; DB.exams = DB.exams.filter(x => x.id !== id); DB.allocs = DB.allocs.filter(a => a.examId !== id); save(); toast("Exam deleted.", "success");
+      });
+      document.getElementById("hallForm").onsubmit = e => {
+        e.preventDefault();
+        DB.halls.push({ id: nid(DB.halls), name: document.getElementById("hName").value.trim(), block: document.getElementById("hBlk").value.trim(), floor: 0, cap: +document.getElementById("hCap").value, nodeId: +document.getElementById("hNode").value || null, acc: true });
+        save(); toast("Hall added.", "success");
+      };
+      document.querySelectorAll(".del-hall").forEach(b => b.onclick = () => {
+        const id = +b.dataset.id; DB.halls = DB.halls.filter(x => x.id !== id); DB.allocs = DB.allocs.filter(a => a.hallId !== id); save(); toast("Hall deleted.", "success");
+      });
+    }
+
+    if (document.getElementById("alExam")) {
+      document.getElementById("alExam").onchange = e => { st.allocExamId = +e.target.value; st.preview = null; render(); };
+      document.getElementById("prevBtn").onclick = () => {
+        const ex = DB.exams.find(e => e.id === +st.allocExamId);
+        st.preview = computePreview(ex, document.getElementById("alOrder").value, document.getElementById("alStrat").value, document.getElementById("alFmt").value);
+        render();
+      };
+      if (document.getElementById("pubBtn")) document.getElementById("pubBtn").onclick = () => {
+        if (!document.getElementById("pubConfirm").checked) return toast("Tick confirmation before publishing.", "warning");
+        const ex = DB.exams.find(e => e.id === +st.allocExamId);
+        DB.allocs = DB.allocs.filter(a => a.examId !== ex.id || a.locked);
+        st.preview.assignments.forEach(a => {
+          if (!DB.allocs.some(x => x.examId === ex.id && x.studentId === a.studentId)) DB.allocs.push({ ...a, id: nid(DB.allocs) });
+        });
+        ex.status = "published";
+        DB.logs.push({ actor: "admin", action: "PUBLISH", details: `${ex.code}: ${st.preview.assignments.length} seats` });
+        st.preview = null; save(); toast("Published allocation.", "success");
+      };
+      document.getElementById("ovrForm").onsubmit = e => {
+        e.preventDefault();
+        const exId = +st.allocExamId, sId = +document.getElementById("oStu").value, hId = +document.getElementById("oHall").value;
+        const seat = document.getElementById("oSeat").value.trim().toUpperCase(), locked = document.getElementById("oLock").checked;
+        if (DB.allocs.some(a => a.examId === exId && a.hallId === hId && a.seat === seat && a.studentId !== sId)) return toast(`Seat ${seat} already taken.`, "danger");
+        DB.allocs = DB.allocs.filter(a => !(a.examId === exId && a.studentId === sId));
+        DB.allocs.push({ id: nid(DB.allocs), examId: exId, studentId: sId, hallId: hId, seat, locked });
+        save(); toast(`Assigned seat ${seat}.`, "success");
+      };
+      document.querySelectorAll(".tog-lock").forEach(b => b.onclick = () => {
+        const a = DB.allocs.find(x => x.id === +b.dataset.id); if (a) { a.locked = !a.locked; save(); render(); }
+      });
+    }
+
+    if (document.getElementById("mPrevBtn")) {
+      document.getElementById("mPrevBtn").onclick = () => {
+        st.mapStart = +document.getElementById("mStart").value; st.mapEnd = +document.getElementById("mEnd").value; st.mapAcc = document.getElementById("mAcc").checked; render();
+      };
+      document.getElementById("nodeForm").onsubmit = e => {
+        e.preventDefault();
+        DB.nodes.push({ id: nid(DB.nodes), code: document.getElementById("nCode").value.trim().toUpperCase(), label: document.getElementById("nLbl").value.trim(), type: "corridor", x: +document.getElementById("nX").value, y: +document.getElementById("nY").value, acc: true, closed: false });
+        save(); toast("Node added.", "success");
+      };
+      document.querySelectorAll(".tog-edge").forEach(b => b.onclick = () => {
+        const ed = DB.edges.find(x => x.id === +b.dataset.id); if (ed) { ed.closed = !ed.closed; save(); render(); }
+      });
+    }
+
+    if (document.getElementById("dlRepBtn")) {
+      document.getElementById("dlRepBtn").onclick = () => dlCsv("allocations_report.csv", "exam,reg_no,student,hall,seat,locked\n" + DB.allocs.map(a => {
+        const e = DB.exams.find(x => x.id === a.examId), s = DB.students.find(x => x.id === a.studentId), h = DB.halls.find(x => x.id === a.hallId);
+        return `${e?.code},${s?.reg},"${s?.name}","${h?.name}",${a.seat},${a.locked}`;
+      }).join("\n"));
+    }
+
+    if (document.getElementById("aiForm")) {
+      document.getElementById("aiForm").onsubmit = e => {
+        e.preventDefault();
+        const q = document.getElementById("aiQ").value.toLowerCase();
+        const cap = DB.halls.reduce((s, h) => s + h.cap, 0);
+        const lines = [`Verified Database Summary: ${DB.students.length} students, ${DB.halls.length} halls (${cap} seats), ${DB.exams.length} exams.`];
+        if (/hall|cap|seat/.test(q)) DB.halls.forEach(h => lines.push(`- ${h.name} (${h.block}): ${h.cap} seats`));
+        if (/exam|alloc|status/.test(q)) DB.exams.forEach(x => lines.push(`- ${x.code} (${x.title}): status=${x.status}, allocated=${DB.allocs.filter(a => a.examId === x.id).length}`));
+        st.aiAnswer = lines.join("\n"); render();
+      };
+    }
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>
